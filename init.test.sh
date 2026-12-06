@@ -178,11 +178,17 @@ test_flake_init() (
   cd "$project"
   # nix flake init leaves the template uncommitted and init.sh not executable
   chmod -x init.sh
+  # Pushes go to a local repository whose history the push replaces
+  git init --quiet --bare "$tmp/hello-forgejo-origin.git"
+  git -C "$tmp/upstream" push --quiet "$tmp/hello-forgejo-origin.git" HEAD:main
+  git config --global url."$tmp/hello-forgejo-origin.git".pushInsteadOf https://git.example.com/octo/hello-forgejo.git
   # Forgejo (detected), no GitHub, no Gitea, no Tangled, no Zed, no VS Code, no
-  # Claude Code, no T3 Code
-  printf '%s\n' '' n n n n n n n | bash init.sh 'Hello Forgejo' 'Says hello'
+  # Claude Code, no T3 Code, force push
+  printf '%s\n' '' n n n n n n n y | bash init.sh 'Hello Forgejo' 'Says hello'
 
   assert_initialized test@example.com
+  assert_eq "$(git -C "$tmp/hello-forgejo-origin.git" rev-parse main)" "$(git rev-parse HEAD)" 'pushed main'
+  assert_eq "$(git rev-parse --abbrev-ref 'main@{upstream}')" origin/main 'main upstream'
   assert_eq "$(git remote)" origin remotes
   assert_missing .github .gitea .tangled .zed .vscode .claude t3.json
   [[ -f .agents/skills/template-sync/SKILL.md ]] || fail '.agents/skills is missing'

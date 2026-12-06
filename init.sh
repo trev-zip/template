@@ -464,6 +464,16 @@ activate_new_repository() {
   trap - EXIT INT TERM HUP
 }
 
+# Offers to replace origin's history with the new root commit.
+push_new_repository() {
+  local reply
+  read -r -p "Force push to origin, replacing its history? [y/N] " reply || reply=
+  if [[ $reply =~ ^[Yy]([Ee][Ss])?$ ]]; then
+    git push --set-upstream origin main --force ||
+      die 'Unable to push. Run "git push --set-upstream origin main --force" to try again.'
+  fi
+}
+
 main() {
   if [[ $# -ne 2 || -z $1 || -z $2 ]]; then
     die "Usage: ${0##*/} \"Title\" \"Description\""
@@ -487,6 +497,7 @@ main() {
   activate_new_repository
 
   printf 'Initialized %s from %s with a new root commit.\n' "$title" "$web_url"
+  push_new_repository
 }
 
 # init.test.sh sources the script to test its functions.
