@@ -142,10 +142,10 @@ test_application() (
   git add -A
   git commit --quiet --message 'Initial commit'
   # The build sandbox has no /usr/bin/env for the shebang
-  # GitHub (detected), no Gitea, Forgejo mirror, Tangled mirror, Zed, VS Code,
-  # Claude Code, T3 Code, pi reviews with a custom model
+  # GitHub (detected), no Gitea, Forgejo mirror, Tangled mirror, default check
+  # runners, Zed, VS Code, Claude Code, T3 Code, pi reviews with a custom model
   printf '%s\n' '' n y https://git.example.com/octo/hello-world \
-    y octo.example.com@knot.example.com:did:plc:abcdefghijklmnopqrstuvwx '' '' '' '' \
+    y octo.example.com@knot.example.com:did:plc:abcdefghijklmnopqrstuvwx '' '' '' '' '' '' '' \
     '' claude-sonnet-5-5 |
     bash ./init.sh 'Hello World' "$description"
 
@@ -167,6 +167,8 @@ test_application() (
   assert_contains .forgejo/renovate.jsonc \
     '"endpoint": "https://git.example.com/api/v1"' \
     '"repositories": ["octo/hello-world"]'
+  assert_eq "$(matrix_runners .github/workflows/check.yaml)" ubuntu-26.04 'GitHub check runners'
+  assert_eq "$(matrix_runners .forgejo/workflows/check.yaml)" ubuntu-26.04 'Forgejo check runners'
   assert_contains .forgejo/workflows/review.yaml 'model: claude-sonnet-5-5'
   [[ -f .forgejo/CODEOWNERS && -f .forgejo/prompts/review.md ]] || fail 'review files are missing'
   [[ -d .zed && -d .vscode ]] || fail 'editor settings are missing'
@@ -185,9 +187,9 @@ test_flake_init() (
   git init --quiet --bare "$tmp/hello-forgejo-origin.git"
   git -C "$tmp/upstream" push --quiet "$tmp/hello-forgejo-origin.git" HEAD:main
   git config --global url."$tmp/hello-forgejo-origin.git".pushInsteadOf https://git.example.com/octo/hello-forgejo.git
-  # Forgejo (detected), no GitHub, no Gitea, no Tangled, no Zed, no VS Code, no
-  # Claude Code, no T3 Code, no pi reviews, force push
-  printf '%s\n' '' n n n n n n n n y | bash init.sh 'Hello Forgejo' 'Says hello'
+  # Forgejo (detected), no GitHub, no Gitea, no Tangled, default check runners,
+  # no Zed, no VS Code, no Claude Code, no T3 Code, no pi reviews, force push
+  printf '%s\n' '' n n n '' '' '' n n n n n y | bash init.sh 'Hello Forgejo' 'Says hello'
 
   assert_initialized test@example.com
   assert_eq "$(git -C "$tmp/hello-forgejo-origin.git" rev-parse main)" "$(git rev-parse HEAD)" 'pushed main'
@@ -210,9 +212,9 @@ test_gitea() (
   cd "$project"
   git add -A
   git commit --quiet --message 'Initial commit'
-  # Gitea, GitHub mirror, no Forgejo, no Tangled, no Zed, no VS Code, Claude
-  # Code, T3 Code
-  printf '%s\n' Gitea y git@github.com:octo/hello-mirror.git n n n n y y | bash ./init.sh 'Hello Gitea' 'Says hello'
+  # Gitea, GitHub mirror, no Forgejo, no Tangled, default check runners, no Zed,
+  # no VS Code, Claude Code, T3 Code
+  printf '%s\n' Gitea y git@github.com:octo/hello-mirror.git n n '' '' '' n n y y | bash ./init.sh 'Hello Gitea' 'Says hello'
 
   assert_initialized test@example.com
   assert_eq "$(git remote)" $'github\norigin' remotes
@@ -230,6 +232,44 @@ test_gitea() (
     '"endpoint": "https://gitea.example.com/api/v1"' \
     '"repositories": ["octo/hello-gitea"]'
   assert_contains .github/renovate.jsonc '"repositories": ["octo/hello-mirror"]'
+)
+
+# Prints the runners in a check workflow's os matrix, on one line.
+matrix_runners() {
+  sed -n '/^        os:$/,/^    runs-on:/s/^ *- //p' "$1" | paste -sd ' '
+}
+
+test_configure_checks() (
+  mkdir "$tmp/checks"
+  cd "$tmp/checks"
+  run_checks() {
+    rm -rf .github .gitea .forgejo
+    cp -a "$template/.github" "$template/.gitea" "$template/.forgejo" .
+    configure_checks
+  }
+  assert_runners() {
+    local expected=$1 forge
+    for forge in github gitea forgejo; do
+      assert_eq "$(matrix_runners ".$forge/workflows/check.yaml")" "$expected" "$forge check runners"
+      assert_lacks ".$forge/workflows/check.yaml" '# - '
+    done
+  }
+
+  # Checks run on ubuntu-26.04 by default
+  run_checks < <(printf '%s\n' '' '' '')
+  assert_runners ubuntu-26.04
+
+  # Choosing macos-26 also uncomments it on GitHub
+  run_checks < <(printf '%s\n' y y y)
+  assert_runners 'ubuntu-26.04 ubuntu-26.04-arm macos-26'
+  run_checks < <(printf '%s\n' n n yes)
+  assert_runners macos-26
+
+  run_checks < <(printf '%s\n' no Y '')
+  assert_runners ubuntu-26.04-arm
+
+  assert_fails 'Checks must run on at least one runner.' \
+    run_checks < <(printf '%s\n' n '' '')
 )
 
 test_configure_review() (
@@ -354,7 +394,7 @@ chmod +x "$tmp/bin/nix"
 PATH=$tmp/bin:$PATH
 
 create_upstream
-for test in test_parse_remote test_check_tangled_remote test_nix_string test_application test_flake_init test_gitea test_configure_review test_t3_worktree_setup test_rollback; do
+for test in test_parse_remote test_check_tangled_remote test_nix_string test_application test_flake_init test_gitea test_configure_checks test_configure_review test_t3_worktree_setup test_rollback; do
   "$test"
   printf 'ok: %s\n' "$test"
 done
